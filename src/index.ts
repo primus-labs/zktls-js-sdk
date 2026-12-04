@@ -24,6 +24,25 @@ function buildEventReportCode(code: string, subCode: unknown): string {
   return `${code}:${String(subCode)}`;
 }
 
+type FailureReportLegacyExtKey = 'getAttestationRes' | 'getAttestationResultRes';
+
+function mergeFailureReportExt(
+  eventReportBaseParams: { ext?: Record<string, unknown> },
+  errorData: { data?: unknown; eventReportExt?: Record<string, unknown> } | undefined,
+  legacyKey: FailureReportLegacyExtKey
+): Record<string, unknown> {
+  const baseExt = eventReportBaseParams.ext ?? {};
+  const eventReportExt = errorData?.eventReportExt;
+  if (
+    eventReportExt &&
+    typeof eventReportExt === 'object' &&
+    !Array.isArray(eventReportExt)
+  ) {
+    return { ...baseExt, ...eventReportExt };
+  }
+  return { ...baseExt, [legacyKey]: JSON.stringify(errorData?.data) };
+}
+
 const EVENT_REPORT_SKIP_FAILED_CODES = new Set(['00003', '00004', '00005', '00006', '00014']);
 
 class PrimusZKTLS {
@@ -303,7 +322,7 @@ class PrimusZKTLS {
                   ...eventReportBaseParams,
                   status: 'FAILED',
                   detail: { code: reportCode, desc: '' },
-                  ext: { getAttestationRes: JSON.stringify(errorData.data) }
+                  ext: mergeFailureReportExt(eventReportBaseParams, errorData, 'getAttestationRes'),
                 });
                 reject(new ZkAttestationError(code, '', data, details))
               }
@@ -360,7 +379,7 @@ class PrimusZKTLS {
                   ...eventReportBaseParams,
                   status: 'FAILED',
                   detail: { code: reportCode, desc: '' },
-                  ext: { getAttestationResultRes: JSON.stringify(errorData.data) }
+                  ext: mergeFailureReportExt(eventReportBaseParams, errorData, 'getAttestationResultRes'),
                 });
                 reject(new ZkAttestationError(code, '', data, details))
 
