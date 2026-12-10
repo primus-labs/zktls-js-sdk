@@ -51,13 +51,27 @@
       "^(\\.\\.?\\/.+)\\.js$": "$1"
     },
     "transform": {
-      "^.+\\.(ts|tsx)$": "ts-jest"
+      "^.+\\.[tj]sx?$": [
+        "ts-jest",
+        {
+          "tsconfig": {
+            "module": "CommonJS",
+            "moduleResolution": "Node",
+            "rootDir": ".",
+            "noEmit": true,
+            "allowJs": true
+          }
+        }
+      ]
     },
     "testRegex": "(/__tests__/.*|(\\.|/)(test|spec))\\.(ts|tsx|js)$",
     "moduleFileExtensions": [
       "ts",
       "tsx",
       "js"
+    ],
+    "transformIgnorePatterns": [
+      "/node_modules/(?!.*uuid/)"
     ]
   },
   "dependencies": {
@@ -67,5 +81,8 @@
   },
   "directories": {
     "test": "test"
+  },
+  "overrides": {
+    "ws@8": "8.23.2"
   }
 }
