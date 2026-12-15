@@ -404,11 +404,19 @@ class PrimusZKTLS {
   }
 
   async startAttestationMobile(attestationParamsStr: string): Promise<Attestation> {
-    if (this.latestRunningMobileRequest) {
-      attestationParamsStr = this.latestRunningMobileRequest;
-    } else {
-      this.latestRunningMobileRequest = attestationParamsStr;
+    if (this.latestRunningMobileRequest !== undefined) {
+      throw new ZkAttestationError('00003');
     }
+
+    this.latestRunningMobileRequest = attestationParamsStr;
+    try {
+      return await this.runMobileAttestation(attestationParamsStr);
+    } finally {
+      this.latestRunningMobileRequest = undefined;
+    }
+  }
+
+  private async runMobileAttestation(attestationParamsStr: string): Promise<Attestation> {
     const url = this.GetAttestationMobileUrl(attestationParamsStr);
     const newWin = window.open(url, "_self");
     console.log("startAttestationMobile newWin=", newWin);
@@ -437,7 +445,6 @@ class PrimusZKTLS {
           if (response.rc === 0 && response.result.status === "SUCCESS") {
             clearInterval(timer);
             clearTimeout(timeoutTimer);
-            this.latestRunningMobileRequest = undefined;
             this.reportEventIfNeeded({
               ...eventReportBaseParams,
               status: 'SUCCESS'
@@ -449,7 +456,6 @@ class PrimusZKTLS {
             console.log(`reject error code=${errorCode}, errorMsg=${errorMsg}`);
             clearInterval(timer);
             clearTimeout(timeoutTimer);
-            this.latestRunningMobileRequest = undefined;
             this.reportEventIfNeeded({
               ...eventReportBaseParams,
               status: 'FAILED',
@@ -465,7 +471,6 @@ class PrimusZKTLS {
       const timeoutTimer = setTimeout(async () => {
         console.log("reject timeout");
         clearInterval(timer);
-        this.latestRunningMobileRequest = undefined;
         this.reportEventIfNeeded({
           ...eventReportBaseParams,
           status: 'FAILED',
