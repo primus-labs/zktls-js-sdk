@@ -98,7 +98,7 @@ declare global {
   }
 }
 export type ComparisonOp = '>' | '>=' | '=' | '!=' | '<' | '<=';
-export type OpType = ComparisonOp | 'SHA256' | 'REVEAL_STRING';
+export type OpType = ComparisonOp | 'SHA256' | 'SHA256_EX' | 'REVEAL_STRING';
 export type AttSubCondition = {
   field: string,
   op: OpType,
