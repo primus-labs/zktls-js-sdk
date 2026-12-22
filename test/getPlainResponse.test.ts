@@ -41,6 +41,21 @@ describe('getPlainResponse (local, no network)', () => {
     expect(zkTLS.getPlainResponse(id, 0, '$.events.name', { raw: true })).toBe('"Alice"');
   });
 
+  it('returns the first matching attribute even when earlier elements lack it', () => {
+    (zkTLS as any)._allJsonResponse[id][1].content =
+      '<div></div><div data-price="42"></div><div data-price="99"></div>';
+
+    expect(zkTLS.getPlainResponse(id, 1, '//div/@data-price')).toBe('42');
+    expect(zkTLS.getPlainResponse(id, 1, '//div/@missing')).toBe('');
+  });
+
+  it('keeps an empty first attribute instead of skipping to a later value', () => {
+    (zkTLS as any)._allJsonResponse[id][1].content =
+      '<div data-price=""></div><div data-price="99"></div>';
+
+    expect(zkTLS.getPlainResponse(id, 1, '//div/@data-price')).toBe('');
+  });
+
   it('html path slices original source via xpath', () => {
     // Element nodes return the original source slice, not textContent
     expect(zkTLS.getPlainResponse(id, 1, '//h4[@id="y"]')).toBe('<h4 id="y">2025</h4>');
