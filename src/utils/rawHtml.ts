@@ -167,8 +167,12 @@ export function getRawHtmlByXPath(html: string, xpath: string): string | null {
 
   for (const step of steps) {
     if (step.attribute) {
-      const element = current.find(isElement);
-      return element ? attributeSource(html, element, step.attribute) : null;
+      for (const node of current) {
+        if (!isElement(node)) continue;
+        const value = attributeSource(html, node, step.attribute);
+        if (value !== null) return value;
+      }
+      return null;
     }
 
     const candidates: HtmlNode[] = [];
