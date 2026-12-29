@@ -110,7 +110,9 @@ export type AttConditions =  AttCondition[]
 export type InitOptions = {
   platform?: string,
   env?: Env,
-  openAndroidApp?: boolean
+  openAndroidApp?: boolean,
+  /** Enable redacted diagnostic console logging (disabled by default). */
+  debug?: boolean
 }
 
 export type ComputeMode = 'nonecomplete' | 'nonepartial' | 'normal';
