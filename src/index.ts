@@ -45,6 +45,31 @@ function mergeFailureReportExt(
 
 const EVENT_REPORT_SKIP_FAILED_CODES = new Set(['00003', '00004', '00005', '00006', '00014']);
 
+function getExpectedWindowOrigin(): string | null {
+  if (typeof window === 'undefined' || !window.location) {
+    return null;
+  }
+  const origin = window.location.origin;
+  if (!origin || origin === 'null') {
+    return null;
+  }
+  return origin;
+}
+
+function isTrustedWindowMessage(event: MessageEvent): boolean {
+  const expectedOrigin = getExpectedWindowOrigin();
+  if (!expectedOrigin) {
+    return false;
+  }
+  if (event.origin !== expectedOrigin) {
+    return false;
+  }
+  if (event.source !== window) {
+    return false;
+  }
+  return event.data !== null && typeof event.data === 'object';
+}
+
 class PrimusZKTLS {
   private _padoAddress: string;
   private _attestLoading: boolean;
@@ -114,6 +139,10 @@ class PrimusZKTLS {
     } else {
       this.isInstalled = !!window.primus
       if (this.isInstalled) {
+        const targetOrigin = getExpectedWindowOrigin();
+        if (!targetOrigin) {
+          return Promise.reject(new ZkAttestationError('00001', 'Invalid window origin.'));
+        }
         window.postMessage({
           target: "padoExtension",
           origin: "padoZKAttestationJSSDK",
@@ -122,7 +151,7 @@ class PrimusZKTLS {
             sdkVersion: PACKAGEJSONVERSION,
             clientType: PACKAGENAME,
           }
-        });
+        }, targetOrigin);
 
       } else {
         const errorCode = '00006'
@@ -133,7 +162,10 @@ class PrimusZKTLS {
 
       console.time('initAttestationCost')
       return new Promise((resolve, reject) => {
-        const eventListener = (event: any) => {
+        const eventListener = (event: MessageEvent) => {
+          if (!isTrustedWindowMessage(event)) {
+            return;
+          }
           const { target, name, params } = event.data;
           if (target === "padoZKAttestationJSSDK") {
             if (name === "initAttestationRes") {
@@ -188,7 +220,8 @@ class PrimusZKTLS {
    * Ask the extension to close the attestation data source tab (PC). No-op if no tab or mobile.
    */
   closeDataSourceTab(): Promise<void> {
-    if (typeof window === 'undefined') {
+    const targetOrigin = getExpectedWindowOrigin();
+    if (!targetOrigin) {
       return Promise.resolve();
     }
     window.postMessage(
@@ -198,7 +231,7 @@ class PrimusZKTLS {
         name: 'closeDataSourceTab',
         params: {},
       },
-      '*'
+      targetOrigin
     );
     return Promise.resolve();
   }
@@ -256,12 +289,17 @@ class PrimusZKTLS {
       const pollingTimeout = attestationParams.attRequest?.timeout ?? ATTESTATIONPOLLINGTIMEOUT;
       let formatParams: any = { ...attestationParams, sdkVersion: PACKAGEJSONVERSION, clientType: PACKAGENAME}
       this.allJsonResponseFlag = attestationParams?.attRequest?.allJsonResponseFlag === 'true' ? 'true' : 'false'
+      const targetOrigin = getExpectedWindowOrigin();
+      if (!targetOrigin) {
+        this._attestLoading = false;
+        return Promise.reject(new ZkAttestationError('00001', 'Invalid window origin.'));
+      }
       window.postMessage({
         target: "padoExtension",
         origin: "padoZKAttestationJSSDK",
         name: "startAttestation",
         params: formatParams,
-      });
+      }, targetOrigin);
       console.time('startAttestCost')
       return new Promise((resolve, reject) => {
         let pollingTimer: any
@@ -276,7 +314,10 @@ class PrimusZKTLS {
             timeoutTimer = undefined
           }
         }
-        const eventListener = async (event: any) => {
+        const eventListener = async (event: MessageEvent) => {
+          if (!isTrustedWindowMessage(event)) {
+            return;
+          }
           const { target, name, params } = event.data;
           if (target === "padoZKAttestationJSSDK") {
             if (name === "getAttestationRes") {
@@ -293,7 +334,7 @@ class PrimusZKTLS {
                       origin: "padoZKAttestationJSSDK",
                       name: "getAttestationResultTimeout",
                       params: {}
-                    });
+                    }, targetOrigin);
                 this.reportEventIfNeeded({
                   ...eventReportBaseParams,
                   status: 'FAILED',
@@ -308,7 +349,7 @@ class PrimusZKTLS {
                     origin: "padoZKAttestationJSSDK",
                     name: "getAttestationResult",
                     params: {}
-                  });
+                  }, targetOrigin);
                   console.log(new Date().toLocaleString(), 'zktls-js-sdk send msg getAttestationResult');
                 }, ATTESTATIONPOLLINGTIME)
               } else {
