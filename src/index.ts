@@ -6,7 +6,7 @@ import {
   ATTESTATIONPOLLINGTIMEOUTMOBILE,
 } from './config/constants.js';
 import { PACKAGE_VERSION, PACKAGE_NAME } from './generated/packageMeta.js';
-import type { Attestation, SignedAttRequest, InitOptions, GenerateRequestParamsOptions } from './types.js';
+import type { Attestation, SignedAttRequest, InitOptions, GenerateRequestParamsOptions, Env } from './types.js';
 import { ZkAttestationError } from './error.js';
 import { AttRequest } from './classes/AttRequest.js';
 import { encodeAttestation, sendRequest, isSolanaAddress } from './utils.js';
@@ -45,6 +45,13 @@ function mergeFailureReportExt(
 
 const EVENT_REPORT_SKIP_FAILED_CODES = new Set(['00003', '00004', '00005', '00006', '00014']);
 
+function resolveVerifierAddress(env: Env = 'production'): string {
+  if (env === 'production') {
+    return PADOADDRESSMAP.production;
+  }
+  return PADOADDRESSMAP[env] ?? PADOADDRESSMAP.development;
+}
+
 class PrimusZKTLS {
   private _padoAddress: string;
   private _attestLoading: boolean;
@@ -70,7 +77,7 @@ class PrimusZKTLS {
 
     this.appId = ''
     this.options = { platform: "pc", env: "production", openAndroidApp: false };
-    this._padoAddress = (PADOADDRESSMAP as any)["production"]
+    this._padoAddress = resolveVerifierAddress(this.options.env);
     this.extendedData = {};
     this.allJsonResponseFlag = 'false'
     this._allJsonResponse = {};
@@ -101,9 +108,7 @@ class PrimusZKTLS {
     if (options?.openAndroidApp) {
       this.options.openAndroidApp = options?.openAndroidApp;
     }
-    if (this.options?.env !== "production") {
-      this._padoAddress = (PADOADDRESSMAP as any)["development"];
-    }
+    this._padoAddress = resolveVerifierAddress(this.options.env);
     const isNodeEnv = typeof process !== 'undefined' && process.versions && process.versions.node;
     if (options?.platform === "android" || options?.platform === "ios") {
       this.isInitialized = true;

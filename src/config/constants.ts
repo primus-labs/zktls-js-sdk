@@ -8,6 +8,7 @@ export const ATTESTATIONPOLLINGTIMEOUTMOBILE = 5 * ONEMINUTE;
 
 export const PADOADDRESSMAP = {
   development: '0xe02bd7a6c8aa401189aebb5bad755c2610940a73',
+  test: '0xe02bd7a6c8aa401189aebb5bad755c2610940a73',
   production: '0x5Ed3176045F68617B0958a61ac1868875C98C14d',
 };
 
