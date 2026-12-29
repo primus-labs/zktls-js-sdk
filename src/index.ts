@@ -12,6 +12,7 @@ import { AttRequest } from './classes/AttRequest.js';
 import { encodeAttestation, sendRequest, isSolanaAddress } from './utils.js';
 import { getAppQuote } from './api/index.js';
 import { eventReport } from './utils/eventReport.js';
+import { createSdkLogger } from './utils/logger.js';
 import type { ClientType, EventReportRawData } from './api/index.js';
 
 const PACKAGEJSONVERSION = PACKAGE_VERSION;
@@ -61,6 +62,7 @@ class PrimusZKTLS {
   allJsonResponseFlag?: 'true' | 'false';
   _allJsonResponse: any;
   private _allPrivateData: Record<string, any>;
+  private readonly _logger = createSdkLogger(() => Boolean(this.options?.debug));
 
   constructor() {
     this.isInitialized = false
@@ -69,7 +71,7 @@ class PrimusZKTLS {
     this.padoExtensionVersion = ''
 
     this.appId = ''
-    this.options = { platform: "pc", env: "production", openAndroidApp: false };
+    this.options = { platform: "pc", env: "production", openAndroidApp: false, debug: false };
     this._padoAddress = (PADOADDRESSMAP as any)["production"]
     this.extendedData = {};
     this.allJsonResponseFlag = 'false'
@@ -101,6 +103,9 @@ class PrimusZKTLS {
     if (options?.openAndroidApp) {
       this.options.openAndroidApp = options?.openAndroidApp;
     }
+    if (options?.debug !== undefined) {
+      this.options.debug = options.debug;
+    }
     if (this.options?.env !== "production") {
       this._padoAddress = (PADOADDRESSMAP as any)["development"];
     }
@@ -131,13 +136,13 @@ class PrimusZKTLS {
         ))
       }
 
-      console.time('initAttestationCost')
+      this._logger.time('initAttestationCost')
       return new Promise((resolve, reject) => {
         const eventListener = (event: any) => {
           const { target, name, params } = event.data;
           if (target === "padoZKAttestationJSSDK") {
             if (name === "initAttestationRes") {
-              console.log('sdk receive initAttestationRes', event.data)
+              this._logger.debug('sdk receive initAttestationRes', event.data)
               const { result, errorData, data } = params
               if (result) {
                 this.isInitialized = params?.result
@@ -145,7 +150,7 @@ class PrimusZKTLS {
                 if (data?.padoExtensionVersion) {
                   this.padoExtensionVersion = data.padoExtensionVersion
                 }
-                console.timeEnd('initAttestationCost')
+                this._logger.timeEnd('initAttestationCost')
                 window?.removeEventListener('message', eventListener);
                 resolve(this.padoExtensionVersion);
               } else {
@@ -262,7 +267,7 @@ class PrimusZKTLS {
         name: "startAttestation",
         params: formatParams,
       });
-      console.time('startAttestCost')
+      this._logger.time('startAttestCost')
       return new Promise((resolve, reject) => {
         let pollingTimer: any
         let timeoutTimer: any
@@ -280,7 +285,7 @@ class PrimusZKTLS {
           const { target, name, params } = event.data;
           if (target === "padoZKAttestationJSSDK") {
             if (name === "getAttestationRes") {
-              console.log('sdk receive getAttestationRes', params)
+              this._logger.debug('sdk receive getAttestationRes', params)
               const { result, errorData } = params
               if (result) {
                 timeoutTimer = setTimeout(async () => {
@@ -309,11 +314,11 @@ class PrimusZKTLS {
                     name: "getAttestationResult",
                     params: {}
                   });
-                  console.log(new Date().toLocaleString(), 'zktls-js-sdk send msg getAttestationResult');
+                  this._logger.debug('zktls-js-sdk send msg getAttestationResult', { timestamp: new Date().toISOString() });
                 }, ATTESTATIONPOLLINGTIME)
               } else {
                 stopGetAttestationResultPolling()
-                console.timeEnd('startAttestCost')
+                this._logger.timeEnd('startAttestCost')
                 this._attestLoading = false
                 window?.removeEventListener('message', eventListener);
                 const { code, data, details } = errorData;
@@ -329,11 +334,11 @@ class PrimusZKTLS {
             }
             if (name === "startAttestationRes") {
               const { result, data, errorData } = params
-              console.log('sdk-receive getAttestationResultRes', params)
+              this._logger.debug('sdk-receive getAttestationResultRes', params)
               this._attestLoading = false
               if (result) {
                 stopGetAttestationResultPolling()
-                console.timeEnd('startAttestCost')
+                this._logger.timeEnd('startAttestCost')
                 window?.removeEventListener('message', eventListener);
                 const { extendedData, allJsonResponse, privateData, ...formatParams2 } = data;
                 let requestid = attestationParams.attRequest.requestid ? attestationParams.attRequest.requestid : '';
@@ -371,7 +376,7 @@ class PrimusZKTLS {
                 resolve(formatParams2)
               } else {
                 stopGetAttestationResultPolling()
-                console.timeEnd('startAttestCost')
+                this._logger.timeEnd('startAttestCost')
                 window?.removeEventListener('message', eventListener);
                 const { code, data/*desc*/, details } = errorData;
                 const reportCode = buildEventReportCode(code, details?.subCode);
@@ -411,7 +416,7 @@ class PrimusZKTLS {
     }
     const url = this.GetAttestationMobileUrl(attestationParamsStr);
     const newWin = window.open(url, "_self");
-    console.log("startAttestationMobile newWin=", newWin);
+    this._logger.debug("startAttestationMobile", { opened: Boolean(newWin) });
     const attestationParams = JSON.parse(attestationParamsStr) as SignedAttRequest;
     const eventReportBaseParams = {
       source: '',
@@ -432,8 +437,8 @@ class PrimusZKTLS {
       const timer = setInterval(async () => {
         try {
           const response = await sendRequest(queryurl);
-          console.log("query response=", response);
-          console.log("query response.result.status=", response.result.status);
+          this._logger.debug("query response", { rc: response?.rc, status: response?.result?.status });
+          this._logger.debug("query response status", { status: response?.result?.status });
           if (response.rc === 0 && response.result.status === "SUCCESS") {
             clearInterval(timer);
             clearTimeout(timeoutTimer);
@@ -446,7 +451,7 @@ class PrimusZKTLS {
           } else if (response.rc === 0 && response.result.status === "FAILED") {
             const errorCode = response.result.result.errorCode;
             const errorMsg = response.result.result.errorMessage;
-            console.log(`reject error code=${errorCode}, errorMsg=${errorMsg}`);
+            this._logger.debug("mobile attestation failed", { errorCode });
             clearInterval(timer);
             clearTimeout(timeoutTimer);
             this.latestRunningMobileRequest = undefined;
@@ -458,12 +463,12 @@ class PrimusZKTLS {
             reject(new ZkAttestationError(errorCode, '', errorMsg));
           }
         } catch (error) {
-          console.log("query moblie attestaion result error.");
+          this._logger.warn("query mobile attestation result error");
         }
       }, ATTESTATIONPOLLINGTIME);
 
       const timeoutTimer = setTimeout(async () => {
-        console.log("reject timeout");
+        this._logger.warn("mobile attestation timed out");
         clearInterval(timer);
         this.latestRunningMobileRequest = undefined;
         this.reportEventIfNeeded({
@@ -497,7 +502,7 @@ class PrimusZKTLS {
     const encodeData = encodeAttestation(attestation);
     const signature = attestation.signatures[0];
     const result = ethers.utils.recoverAddress(encodeData, signature);
-    console.log("sdk verifyAttestation recover address is ", result);
+    this._logger.debug("sdk verifyAttestation", { matched: this._padoAddress.toLowerCase() === result.toLowerCase() });
     const verifyResult = this._padoAddress.toLowerCase() === result.toLowerCase();
     return verifyResult
   }
@@ -533,7 +538,7 @@ class PrimusZKTLS {
       // Business logic based on quote result
       if (rc !== 0) {
         // Handle error case - you can customize this based on your requirements
-        console.warn('App quote check failed:', result?.msg);
+        this._logger.warn('App quote check failed', { rc });
         // Optionally throw error or handle differently based on business requirements
         // throw new ZkAttestationError('00005', result?.msg || 'App quote check failed');
       }
@@ -564,7 +569,7 @@ class PrimusZKTLS {
       }
       // For network errors or other exceptions, catch and log but don't throw
       // This allows the execution to continue even if the quote check fails
-      console.error('Failed to check app quote (network error or other exception):', error);
+      this._logger.error('Failed to check app quote (network error or other exception)', error);
       // Don't throw - allow execution to continue
     }
   }
