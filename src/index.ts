@@ -45,6 +45,10 @@ function mergeFailureReportExt(
 
 const EVENT_REPORT_SKIP_FAILED_CODES = new Set(['00003', '00004', '00005', '00006', '00014']);
 
+function isPlainRecord(value: unknown): value is Record<string, any> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 class PrimusZKTLS {
   private _padoAddress: string;
   private _attestLoading: boolean;
@@ -276,29 +280,46 @@ class PrimusZKTLS {
             timeoutTimer = undefined
           }
         }
+        const cleanupListener = () => {
+          stopGetAttestationResultPolling();
+          this._attestLoading = false;
+          window?.removeEventListener('message', eventListener);
+        };
+        const rejectMalformed = (reason: string) => {
+          cleanupListener();
+          reject(new ZkAttestationError('99999', reason));
+        };
         const eventListener = async (event: any) => {
+          if (!isPlainRecord(event?.data)) {
+            return;
+          }
           const { target, name, params } = event.data;
-          if (target === "padoZKAttestationJSSDK") {
+          if (target !== "padoZKAttestationJSSDK") {
+            return;
+          }
+          try {
             if (name === "getAttestationRes") {
+              if (!isPlainRecord(params)) {
+                rejectMalformed('Malformed extension response: missing getAttestationRes params.');
+                return;
+              }
               console.log('sdk receive getAttestationRes', params)
               const { result, errorData } = params
               if (result) {
                 timeoutTimer = setTimeout(async () => {
                   if (pollingTimer) {
-                    stopGetAttestationResultPolling()
-                    this._attestLoading = false
-                    window?.removeEventListener('message', eventListener);
+                    cleanupListener();
                     window.postMessage({
                       target: "padoExtension",
                       origin: "padoZKAttestationJSSDK",
                       name: "getAttestationResultTimeout",
                       params: {}
                     });
-                this.reportEventIfNeeded({
-                  ...eventReportBaseParams,
-                  status: 'FAILED',
-                  detail: { code: '00002', desc: '' },
-                });
+                    this.reportEventIfNeeded({
+                      ...eventReportBaseParams,
+                      status: 'FAILED',
+                      detail: { code: '00002', desc: '' },
+                    });
                     reject(new ZkAttestationError('00002', 'The SDK reported a timeout.', ''))
                   }
                 }, pollingTimeout)
@@ -312,47 +333,58 @@ class PrimusZKTLS {
                   console.log(new Date().toLocaleString(), 'zktls-js-sdk send msg getAttestationResult');
                 }, ATTESTATIONPOLLINGTIME)
               } else {
-                stopGetAttestationResultPolling()
+                cleanupListener();
                 console.timeEnd('startAttestCost')
-                this._attestLoading = false
-                window?.removeEventListener('message', eventListener);
-                const { code, data, details } = errorData;
+                const safeErrorData = isPlainRecord(errorData) ? errorData : {};
+                const code = typeof safeErrorData.code === 'string' && safeErrorData.code ? safeErrorData.code : '99999';
+                const { data, details } = safeErrorData;
                 const reportCode = buildEventReportCode(code, details?.subCode);
                 this.reportEventIfNeeded({
                   ...eventReportBaseParams,
                   status: 'FAILED',
                   detail: { code: reportCode, desc: '' },
-                  ext: mergeFailureReportExt(eventReportBaseParams, errorData, 'getAttestationRes'),
+                  ext: mergeFailureReportExt(eventReportBaseParams, safeErrorData, 'getAttestationRes'),
                 });
-                reject(new ZkAttestationError(code, '', data, details))
+                reject(new ZkAttestationError(code as any, '', data, details))
               }
             }
             if (name === "startAttestationRes") {
+              if (!isPlainRecord(params)) {
+                rejectMalformed('Malformed extension response: missing startAttestationRes params.');
+                return;
+              }
               const { result, data, errorData } = params
               console.log('sdk-receive getAttestationResultRes', params)
-              this._attestLoading = false
               if (result) {
-                stopGetAttestationResultPolling()
-                console.timeEnd('startAttestCost')
-                window?.removeEventListener('message', eventListener);
+                if (!isPlainRecord(data)) {
+                  rejectMalformed('Malformed extension response: attestation data must be an object.');
+                  return;
+                }
                 const { extendedData, allJsonResponse, privateData, ...formatParams2 } = data;
-                let requestid = attestationParams.attRequest.requestid ? attestationParams.attRequest.requestid : '';
+                const responseResolvesObj = formatParams2?.reponseResolve;
+                if (!Array.isArray(responseResolvesObj)) {
+                  rejectMalformed('Malformed extension response: reponseResolve must be an array.');
+                  return;
+                }
+                if (this.allJsonResponseFlag === 'true' && !Array.isArray(allJsonResponse)) {
+                  rejectMalformed('Malformed extension response: allJsonResponse must be an array.');
+                  return;
+                }
+
+                cleanupListener();
+                console.timeEnd('startAttestCost')
+                const requestid = attestationParams.attRequest.requestid ? attestationParams.attRequest.requestid : '';
                 this.extendedData[requestid] = extendedData;
-  
+
                 if (privateData) {
-                  try{
+                  try {
                     this._allPrivateData[requestid] = JSON.parse(privateData);
                   } catch {
 
                   }
                 }
 
-                // feat: allJsonResponse
-                let responseResolvesObj = formatParams2?.reponseResolve
-
-                const responseIds = responseResolvesObj.map((i: any) =>
-                  i?.keyName)
-                // console.log('responseIds', responseIds, responseResolvesObj, formatParams2)
+                const responseIds = responseResolvesObj.map((i: any) => i?.keyName);
 
                 if (this.allJsonResponseFlag === 'true') {
                   this._allJsonResponse[requestid] = allJsonResponse.map((i: any, k: number) => {
@@ -368,28 +400,30 @@ class PrimusZKTLS {
                   ...eventReportBaseParams,
                   status: 'SUCCESS'
                 });
-                resolve(formatParams2)
+                resolve(formatParams2 as Attestation)
               } else {
-                stopGetAttestationResultPolling()
+                cleanupListener();
                 console.timeEnd('startAttestCost')
-                window?.removeEventListener('message', eventListener);
-                const { code, data/*desc*/, details } = errorData;
+                const safeErrorData = isPlainRecord(errorData) ? errorData : {};
+                const code = typeof safeErrorData.code === 'string' && safeErrorData.code ? safeErrorData.code : '99999';
+                const { data: errData, details } = safeErrorData;
                 const reportCode = buildEventReportCode(code, details?.subCode);
                 this.reportEventIfNeeded({
                   ...eventReportBaseParams,
                   status: 'FAILED',
                   detail: { code: reportCode, desc: '' },
-                  ext: mergeFailureReportExt(eventReportBaseParams, errorData, 'getAttestationResultRes'),
+                  ext: mergeFailureReportExt(eventReportBaseParams, safeErrorData, 'getAttestationResultRes'),
                 });
-                reject(new ZkAttestationError(code, '', data, details))
-
-
-                // if (params.reStartFlag) {
-                //   await this.initAttestation(this._dappSymbol)
-                //   console.log('333-reStartFlag')
-                // }
+                reject(new ZkAttestationError(code as any, '', errData, details))
               }
             }
+          } catch (err: any) {
+            cleanupListener();
+            reject(
+              err instanceof ZkAttestationError
+                ? err
+                : new ZkAttestationError('99999', err?.message || 'Unexpected error processing extension response.')
+            );
           }
         }
         window.addEventListener("message", eventListener);
