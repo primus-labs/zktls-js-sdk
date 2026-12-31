@@ -10,6 +10,8 @@ import type { Attestation, SignedAttRequest, InitOptions, GenerateRequestParamsO
 import { ZkAttestationError } from './error.js';
 import { AttRequest } from './classes/AttRequest.js';
 import { encodeAttestation, sendRequest, isSolanaAddress } from './utils.js';
+import { getJsonPathValue, getRawJsonPathValue } from './utils/rawJson.js';
+import { getRawHtmlByXPath } from './utils/rawHtml.js';
 import { getAppQuote } from './api/index.js';
 import { eventReport } from './utils/eventReport.js';
 import type { ClientType, EventReportRawData } from './api/index.js';
@@ -60,6 +62,7 @@ class PrimusZKTLS {
   latestRunningMobileRequest?: string;
   allJsonResponseFlag?: 'true' | 'false';
   _allJsonResponse: any;
+  private _allResponseResolves: Record<string, any[][]>;
   private _allPrivateData: Record<string, any>;
 
   constructor() {
@@ -74,6 +77,7 @@ class PrimusZKTLS {
     this.extendedData = {};
     this.allJsonResponseFlag = 'false'
     this._allJsonResponse = {};
+    this._allResponseResolves = {};
     this._allPrivateData = {};
     this._attestLoading = false;
   }
@@ -348,19 +352,31 @@ class PrimusZKTLS {
                 }
 
                 // feat: allJsonResponse
-                let responseResolvesObj = formatParams2?.reponseResolve
+                const responseResolvesObj = formatParams2?.reponseResolve;
 
-                const responseIds = responseResolvesObj.map((i: any) =>
-                  i?.keyName)
-                // console.log('responseIds', responseIds, responseResolvesObj, formatParams2)
+                if (
+                  this.allJsonResponseFlag === 'true' &&
+                  Array.isArray(allJsonResponse)
+                ) {
+                  // The old implementation paired id with keyName; index by HTTP request instead,
+                  // while keeping the keyName field (the old id value) for backward compatibility.
+                  const responseIds = Array.isArray(responseResolvesObj)
+                    ? responseResolvesObj.map((i: any) => i?.keyName)
+                    : [];
 
-                if (this.allJsonResponseFlag === 'true') {
-                  this._allJsonResponse[requestid] = allJsonResponse.map((i: any, k: number) => {
-                    return {
-                      id: responseIds[k],
-                      content: i
-                    }
-                  })
+                  this._allJsonResponse[requestid] = allJsonResponse.map((item: any, index: number) => ({
+                    id: String(index),
+                    keyName: responseIds[index],
+                    content: item,
+                  }));
+
+                  // For getPlainResponse: wrap a flat array once, keep a nested array as-is
+                  this._allResponseResolves[requestid] = !Array.isArray(responseResolvesObj)
+                    ? []
+                    : Array.isArray(responseResolvesObj[0])
+                      ? responseResolvesObj
+                      : [responseResolvesObj];
+
                   formatParams2.requestid = requestid
                 }
 
@@ -594,8 +610,56 @@ class PrimusZKTLS {
     return true
   }
 
-  getAllJsonResponse(requestid: string): string | undefined {
+  /**
+   * Returns the raw body of each HTTP request in this attestation.
+   * Note: id is the HTTP request index string instead of keyName; the old id value is kept in keyName.
+   */
+  getAllJsonResponse(requestid: string): Array<{ id: string; keyName?: string; content: any }> | undefined {
     return this._allJsonResponse[requestid]
+  }
+
+  /**
+   * Extracts a field value by path from the raw body of the given HTTP request.
+   * @param requestid attestation id
+   * @param index HTTP request index (not field index)
+   * @param fieldPath jsonpath ($.events) or xpath; a trailing ? is stripped
+   * @param options.raw when true, returns the raw byte slice (for SHA256_EX hash checks);
+   *                    otherwise parses with JSON.parse — strings as-is, other values JSON.stringify
+   */
+  getPlainResponse(
+    requestid: string,
+    index: number,
+    fieldPath: string,
+    options?: { raw?: boolean }
+  ): string | undefined {
+    const response = this._allJsonResponse[requestid]?.[index]?.content;
+    if (response === undefined || response === null) return '';
+
+    const normalizePath = (path: string) => path.endsWith('?') ? path.slice(0, -1) : path;
+    const normalizedPath = normalizePath(fieldPath);
+    const responseResolve = this._allResponseResolves[requestid]?.[index]
+      ?.find((item) => normalizePath(item.parsePath) === normalizedPath);
+    const parseType = responseResolve?.parseType
+      ?? (fieldPath.startsWith('$') ? 'json' : 'html');
+
+    if (parseType === 'html') {
+      if (typeof response !== 'string') return '';
+      return getRawHtmlByXPath(response, normalizedPath) ?? '';
+    }
+
+    if (options?.raw === true) {
+      if (typeof response !== 'string') return '';
+      return getRawJsonPathValue(response, normalizedPath) ?? '';
+    }
+
+    try {
+      const parsed = typeof response === 'string' ? JSON.parse(response) : response;
+      const value = getJsonPathValue(parsed, normalizedPath);
+      if (value === undefined || value === null) return '';
+      return typeof value === 'string' ? value : JSON.stringify(value);
+    } catch {
+      return '';
+    }
   }
 
 }
